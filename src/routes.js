@@ -89,7 +89,7 @@ export default async function routes(app, deps) {
 
   route('GET', '/api/orders/:id/track', {
     roles: [], tags: 'tracking', summary: 'SSE stream: snapshot, status, location, eta events',
-    querystring: obj({ token: str }), config: { queryToken: true, rateLimit: false },
+    querystring: obj({ token: { type: 'string', maxLength: 2000 } }), config: { queryToken: true, rateLimit: false },
   }, async (req, reply) => {
     const o = await orders.get(req.params.id);
     if (!canView(req.user, o)) fail(403, 'FORBIDDEN', 'Not your order');
