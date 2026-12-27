@@ -68,6 +68,8 @@ Authenticate with `Authorization: Bearer <token>`.
 | `POST /api/payments/webhook` | signed | Payment confirmation |
 | `POST /api/support/ask` | customer, admin | Order questions |
 | `GET /api/admin/delays` | admin | Delayed orders by cause |
+| `GET /api/riders/:id/route` | rider | Stop order for carried orders |
+| `GET /api/surge?lat=&lng=` | any role | Demand against free riders |
 
 ### Orders
 
@@ -112,7 +114,8 @@ The model reads order data through a tool call. Ownership is checked outside the
 - **Recovery:** jobs are safe to repeat, and a sweeper retries waiting orders.
 - **Location writes:** one Redis round trip per ping, none to PostgreSQL.
 - **Rate limits:** per token, 600/min; 20/min on authentication and support.
-- **Order batching:** a rider already collecting from the same restaurant for a nearby drop is preferred.
+- **Order batching:** an order joins a rider's route when the extra ride and the delay to carried orders are each 5 minutes or less.
+- **Surge:** with at least 3 orders waiting and more orders than free riders, the radius grows 1.5x and the detour limit doubles.
 
 ## Testing
 
@@ -136,8 +139,8 @@ Live run: 300 orders and 100 riders, 300 delivered, 0 double assignments, 0 capa
 | Payment webhook | Complete |
 | Support and delay classification | Complete |
 | Rate limiting | Complete |
-| Order batching | Basic: no route optimisation |
-| Surge-aware assignment | Not implemented |
+| Order batching | Complete: cheapest-insertion routing for carried orders |
+| Surge-aware assignment | Complete |
 
 ## Known limitations
 

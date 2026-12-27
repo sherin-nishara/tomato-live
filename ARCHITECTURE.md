@@ -20,6 +20,7 @@ flowchart LR
 - `routes.js`, `auth.js`: HTTP contract, validation, JWT roles
 - `orders.js`: state machine, idempotent creation
 - `dispatch.js`: queue worker, offers, accept, sweeper
+- `route.js`: stop ordering and batching cost
 - `locations.js`: GEO writes, nearest search, offline detection
 - `tracking.js`: SSE stream and ETA
 - `payments.js`: signature check, idempotent processing
@@ -46,11 +47,12 @@ Pings and status changes are published to Redis channels. Each SSE connection su
 - ETA is distance based, with no traffic data.
 - One GEO key lives on one Redis node; shard by city or zone to scale.
 - Location history is not stored.
-- Batching is a preference for same-restaurant, nearby drops, not route optimisation.
+- Batching uses cheapest insertion on straight-line estimates; customer ETA does not yet include the other stop.
+- Surge is computed per restaurant area at dispatch time; it changes radius and detour limit, not price.
 - Order prices come from the client, as there is no menu service.
 
 ## Next
-Menu and pricing service, routed ETA, surge-aware assignment, metrics and tracing.
+Menu and pricing service, routed ETA, metrics and tracing.
 
 ## Data model
 ```mermaid

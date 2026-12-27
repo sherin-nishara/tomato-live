@@ -161,3 +161,33 @@ test('riders silent past the limit go offline', async () => {
   await locations.sweepOffline();
   assert.equal(await locations.position(w.riders[0].id), null);
 });
+
+test('batching: a second nearby order joins the same rider on one route', async () => {
+  const w = await world(3, 2);
+  await ready(w);
+  const first = await firstOffer(w);
+  await accept(first.rider, first.offer);
+  // Move another rider closer to the restaurant than the carrying one.
+  await call('POST', `/api/riders/${first.rider.id}/location`, first.rider.token, { lat: w.near.lat + 0.004, lng: 80 });
+  await ready(w);
+  const second = await firstOffer(w);
+  assert.equal(second.rider.id, first.rider.id);
+  await accept(second.rider, second.offer);
+  const { body } = await call('GET', `/api/riders/${first.rider.id}/route`, first.rider.token);
+  assert.equal(body.stops.length, 4);
+  for (const id of new Set(body.stops.map((s) => s.order_id))) {
+    assert.deepEqual(body.stops.filter((s) => s.order_id === id).map((s) => s.type), ['pickup', 'drop']);
+  }
+});
+
+test('surge: detected under load and widens the search radius', async () => {
+  const w = await world(1);
+  const [rider] = w.riders;
+  // About 6 km away: outside the normal 5 km radius, inside the surge radius.
+  await call('POST', `/api/riders/${rider.id}/location`, rider.token, { lat: w.near.lat + 0.054, lng: 80 });
+  for (let i = 0; i < 4; i++) await ready(w);
+  const { body } = await call('GET', `/api/surge?lat=${w.near.lat}&lng=80`, rider.token);
+  assert.equal(body.active, true);
+  assert.equal(body.radius_km, 7.5);
+  await waitFor(async () => (await offers(rider)).length > 0);
+});

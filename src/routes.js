@@ -113,6 +113,14 @@ export default async function routes(app, deps) {
     return { offers };
   });
 
+  route('GET', '/api/riders/:id/route', { roles: ['rider'], tags: 'riders', summary: 'Optimised stop order for carried orders' },
+    async (req) => { own(req); return dispatch.route(req.user.id); });
+
+  route('GET', '/api/surge', {
+    roles: [], tags: 'ops', summary: 'Demand against free riders around a point',
+    querystring: obj({ lat, lng }, ['lat', 'lng']),
+  }, async (req) => dispatch.surge(req.query));
+
   route('POST', '/api/riders/:id/offers/:offerId/accept', { roles: ['rider'], tags: 'riders', summary: 'Accept an offer' },
     async (req) => {
       own(req);

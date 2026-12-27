@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Queue, Worker } from 'bullmq';
 import { fail } from './errors.js';
-import { km } from './geo.js';
+import { batchCost, plan, timeline } from './route.js';
 
 export function createDispatch({ db, redis, locations, cfg, queueName = 'dispatch' }) {
   const connection = redis.duplicate({ maxRetriesPerRequest: null });
@@ -12,22 +12,60 @@ export function createDispatch({ db, redis, locations, cfg, queueName = 'dispatc
   // jobId de-duplicates identical pending jobs
   const enqueue = (orderId) => queue.add('dispatch', { orderId }, { ...opts, jobId: `d-${orderId}` });
 
+  // Surge: more orders waiting around a point than riders there with free capacity.
+  async function surge(point) {
+    const near = await locations.nearest(point);
+    const dLat = cfg.radiusKm / 111;
+    const dLng = dLat / Math.max(0.1, Math.cos((point.lat * Math.PI) / 180));
+    const [{ waiting }] = await db.q(
+      `SELECT count(*)::int AS waiting FROM orders WHERE status='READY' AND rider_id IS NULL
+       AND pickup_lat BETWEEN $1 AND $2 AND pickup_lng BETWEEN $3 AND $4`,
+      [point.lat - dLat, point.lat + dLat, point.lng - dLng, point.lng + dLng]);
+    const [{ free }] = await db.q(
+      'SELECT count(*)::int AS free FROM riders WHERE id = ANY($1) AND active_load < capacity', [near]);
+    const active = waiting >= 3 && waiting > free;
+    return { active, waiting_orders: waiting, free_riders: free, radius_km: active ? cfg.radiusKm * 1.5 : cfg.radiusKm };
+  }
+
+  async function carriedBy(riderIds) {
+    const rows = await db.q(
+      `SELECT * FROM orders WHERE rider_id = ANY($1) AND status IN ('READY','PICKED_UP') ORDER BY assigned_at`, [riderIds]);
+    return rows.reduce((m, o) => m.set(o.rider_id, [...(m.get(o.rider_id) || []), o]), new Map());
+  }
+
+  // Riders who can add this order to their route with a small detour come first, cheapest first.
+  async function rank(order, near, surging) {
+    const limit = surging ? 600 : 300; // seconds; a surge tolerates longer detours
+    const carried = await carriedBy(near);
+    const batch = [];
+    for (const [riderId, orders] of carried) {
+      const pos = await locations.position(riderId);
+      if (!pos) continue;
+      const cost = batchCost(pos, orders, order);
+      if (cost.added <= limit && cost.delay <= limit) batch.push({ riderId, added: cost.added });
+    }
+    batch.sort((x, y) => x.added - y.added);
+    const first = batch.map((x) => x.riderId);
+    return [...first, ...near.filter((id) => !first.includes(id))];
+  }
+
+  async function route(riderId) {
+    const pos = await locations.position(riderId);
+    const orders = (await carriedBy([riderId])).get(riderId) || [];
+    if (!pos || !orders.length) return { stops: [], total_seconds: 0 };
+    const stops = timeline(pos, plan(pos, orders));
+    return { stops, total_seconds: stops.at(-1).eta_seconds };
+  }
+
   // Offer one READY order to one rider. Idempotent, so duplicate jobs are harmless.
   async function dispatch(orderId) {
     const [o] = await db.q(`SELECT * FROM orders WHERE id=$1 AND status='READY' AND rider_id IS NULL`, [orderId]);
     if (!o) return null;
     const pickup = { lat: o.pickup_lat, lng: o.pickup_lng };
-    const near = await locations.nearest(pickup);
+    const pressure = await surge(pickup);
+    const near = await locations.nearest(pickup, pressure.radius_km);
     if (!near.length) return null;
-
-    // Batching: prefer a nearby rider already collecting from this restaurant for a close-by drop.
-    const mates = await db.q(
-      `SELECT rider_id, drop_lat, drop_lng FROM orders
-       WHERE restaurant_id=$1 AND status='READY' AND rider_id = ANY($2)`, [o.restaurant_id, near]);
-    const batch = new Set(mates
-      .filter((m) => km({ lat: m.drop_lat, lng: m.drop_lng }, { lat: o.drop_lat, lng: o.drop_lng }) <= 1.5)
-      .map((m) => m.rider_id));
-    const ranked = [...near.filter((id) => batch.has(id)), ...near.filter((id) => !batch.has(id))];
+    const ranked = await rank(o, near, pressure.active);
 
     const offer = await db.tx(async (t) => {
       // Lock order: always the order row first, then the rider row.
@@ -126,7 +164,7 @@ export function createDispatch({ db, redis, locations, cfg, queueName = 'dispatc
   }
 
   return {
-    enqueue, dispatch, accept, sweep,
+    enqueue, dispatch, accept, sweep, surge, route,
     start() {
       worker = new Worker(queueName, (job) => (job.name === 'expire' ? expire(job.data.offerId) : dispatch(job.data.orderId)),
         { connection: workerConnection, concurrency: 10 });

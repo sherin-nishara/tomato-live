@@ -18,8 +18,8 @@ export function createLocations(redis, cfg) {
       return { lng: Number(pos[0][0]), lat: Number(pos[0][1]), at: Number(seen), online: Date.now() - seen < cfg.riderStaleMs };
     },
     // Online rider ids within the radius, nearest first.
-    async nearest({ lat, lng }) {
-      const ids = await redis.geosearch(GEO, 'FROMLONLAT', lng, lat, 'BYRADIUS', cfg.radiusKm, 'km', 'ASC', 'COUNT', 200);
+    async nearest({ lat, lng }, radiusKm = cfg.radiusKm) {
+      const ids = await redis.geosearch(GEO, 'FROMLONLAT', lng, lat, 'BYRADIUS', radiusKm, 'km', 'ASC', 'COUNT', 200);
       if (!ids.length) return [];
       const seen = await redis.zmscore(SEEN, ...ids);
       const min = Date.now() - cfg.riderStaleMs;
