@@ -26,6 +26,7 @@ export default async function routes(app, deps) {
     });
   const own = (req) => { if (req.user.id !== req.params.id) fail(403, 'FORBIDDEN', 'Not your rider account'); };
 
+  app.get('/', { schema: { hide: true } }, (req, reply) => reply.redirect('/docs'));
   app.get('/health', { schema: { tags: ['ops'] } }, async () => {
     await db.q('SELECT 1');
     await redis.ping();
