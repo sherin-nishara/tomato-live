@@ -84,3 +84,5 @@ Queue jobs are therefore safe to run twice.
 
 ## Measured locally
 300 orders, 100 riders, 2 minutes: 300 delivered, 0 double assignments, 0 capacity breaches, 0 errors. READY to assigned: median 0.4 s, p99 1.0 s (simulated riders poll every second). Hosted free tiers will be slower.
+
+Support can also use Google Gemini tool calling: set `GEMINI_API_KEY` (optional `GEMINI_MODEL`, default `gemini-3.5-flash-lite`). It takes priority over Anthropic.

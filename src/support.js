@@ -63,7 +63,46 @@ export function template(f, question) {
 
 // Reject model text that claims a status the database does not show.
 const CLAIMS = { DELIVERED: /\bdelivered\b/i, PICKED_UP: /picked[ -]?up|on (the|its) way|out for delivery/i, CANCELLED: /cancell?ed/i };
-export const grounded = (text, status) => Object.entries(CLAIMS).every(([s, re]) => s === status || !re.test(text));
+export function grounded(text, status) {
+  // "not yet picked up" is a denial, not a claim.
+  const claims = text.replace(/(\bnot|n't)( yet)?( been)?( yet)? (picked[ -]?up|delivered|cancell?ed|on (the|its) way|out for delivery)/gi, '');
+  return Object.entries(CLAIMS).every(([s, re]) =>
+    s === status || (s === 'PICKED_UP' && status === 'DELIVERED') || !re.test(claims));
+}
+
+const SYSTEM = 'You are a food delivery support agent. State only facts returned by the tool. Never guess a status, time or cause. Do not mention stages the order has not reached. If the data does not answer the question, say so. Reply in two or three plain sentences.';
+const TOOL = { name: 'get_order_status', description: 'Real status, ETA, timeline and delay reasons for the order in question.' };
+
+// Google Gemini (has a free tier). The first turn forces a tool call.
+async function askGemini(key, question, getFacts) {
+  const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+  const contents = [{ role: 'user', parts: [{ text: question }] }];
+  for (let i = 0; i < 3; i++) {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(8000),
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM }] },
+        contents,
+        tools: [{ functionDeclarations: [TOOL] }],
+        toolConfig: { functionCallingConfig: { mode: i === 0 ? 'ANY' : 'AUTO' } },
+      }),
+    });
+    if (!res.ok) throw new Error(`gemini ${res.status} ${(await res.text()).slice(0, 300)}`);
+    const content = (await res.json()).candidates?.[0]?.content;
+    const parts = content?.parts || [];
+    const calls = parts.filter((p) => p.functionCall);
+    if (!calls.length) return i > 0 ? parts.filter((p) => !p.thought && p.text).map((p) => p.text).join(' ').trim() : null;
+    const result = await getFacts();
+    // The model turn goes back unchanged: it carries the thought signature.
+    contents.push(content, {
+      role: 'user',
+      parts: calls.map(({ functionCall: c }) => ({ functionResponse: { ...(c.id && { id: c.id }), name: c.name, response: result } })),
+    });
+  }
+  return null;
+}
 
 async function askModel(cfg, question, getFacts) {
   const tools = [{
@@ -110,10 +149,14 @@ export function createSupport(deps) {
       const f = await facts(deps, o);
       let answer = null;
       let mode = 'rules';
-      if (cfg.anthropicKey) {
+      const geminiKey = process.env.GEMINI_API_KEY;
+      if (geminiKey || cfg.anthropicKey) {
         try {
-          const text = await askModel(cfg, question, async () => f);
+          const text = geminiKey
+            ? await askGemini(geminiKey, question, async () => f)
+            : await askModel(cfg, question, async () => f);
           if (text && grounded(text, f.status)) { answer = text; mode = 'llm'; }
+          else console.warn('support: model reply rejected', f.status, text);
         } catch (e) {
           console.error('support model', e.message);
         }
