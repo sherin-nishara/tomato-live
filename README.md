@@ -86,3 +86,45 @@ Queue jobs are therefore safe to run twice.
 300 orders, 100 riders, 2 minutes: 300 delivered, 0 double assignments, 0 capacity breaches, 0 errors. READY to assigned: median 0.4 s, p99 1.0 s (simulated riders poll every second). Hosted free tiers will be slower.
 
 Support can also use Google Gemini tool calling: set `GEMINI_API_KEY` (optional `GEMINI_MODEL`, default `gemini-3.5-flash-lite`). It takes priority over Anthropic.
+
+## Local setup without Docker
+`cp .env.example .env`, edit it, then `node --env-file=.env src/server.js`.
+
+## Test logins
+Use with `POST /api/auth/login` on the live link. Password for all: `demo-pass-123`.
+
+| Role | Email |
+|---|---|
+| customer | customer@example.com |
+| restaurant | restaurant@example.com |
+| rider | rider@example.com |
+
+The admin account is set through environment variables and is not published here.
+
+## Feature status
+| Item | Status |
+|---|---|
+| M1 Auth, roles, validation, errors | Done |
+| M2 State machine, idempotent creation | Done |
+| M3 Redis GEO, 60 s offline | Done |
+| M4 Queue-driven dispatch, 30 s offers | Done |
+| M5 SSE tracking and ETA | Done (distance-based ETA, no traffic) |
+| M6 Signed, idempotent webhook | Done |
+| M7 Support and delay classification | Done (Gemini tool calling, rules fallback) |
+| G1 Race tests | Done |
+| G2 Simulator | Done |
+| Bonus: rate limiting | Done |
+| Bonus: batching | Partial: prefers same restaurant and nearby drop, no route optimisation |
+| Bonus: surge-aware assignment | Not done |
+
+Live simulator run: 300 orders, 100 riders, 300 delivered, 0 double assignments.
+
+## AI usage log
+| Task | Tool | My part |
+|---|---|---|
+| Design, application code, tests, simulator, docs | Claude | Gave the brief |
+| Deployment on Render | Claude for guidance | Deployed and configured it |
+| Live testing | Scripts written by Claude | Ran them and reported results |
+| Fix for `?token=` tracking | Claude | Applied and pushed |
+| Gemini support | Claude | Applied, pushed and verified live |
+| Support answers at runtime | Google Gemini API | Added the API key |

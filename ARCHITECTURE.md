@@ -51,3 +51,24 @@ Pings and status changes are published to Redis channels. Each SSE connection su
 
 ## Next
 Menu and pricing service, routed ETA, surge-aware assignment, metrics and tracing.
+
+## Data model
+```mermaid
+erDiagram
+  users ||--o| riders : "is a"
+  users ||--o{ orders : "customer or restaurant"
+  riders ||--o{ orders : delivers
+  orders ||--o{ offers : has
+  riders ||--o{ offers : receives
+  orders ||--o{ payment_events : "paid by"
+```
+
+| Table | Key columns | Guarantees |
+|---|---|---|
+| users | id, role, email, password_hash, lat, lng | unique email |
+| riders | id, capacity, active_load | load between 0 and capacity |
+| orders | id, customer_id, restaurant_id, rider_id, status, payment_status, total, timestamps | unique (customer_id, idem_key) |
+| offers | id, order_id, rider_id, status, expires_at | one pending and one accepted per order |
+| payment_events | id (provider event id), order_id | each event processed once |
+
+Redis: `riders:geo` (positions), `riders:seen` (last ping), pub/sub `order:{id}` and `rider:{id}`, BullMQ `dispatch`.
